@@ -17,4 +17,4 @@ LoopAsync(80, function()
     return false
 end)
 
-print('[Drunken Goddess Ultrawide 1.0.2] loaded\n')
+print('[Drunken Goddess Ultrawide 1.0.5] loaded\n')

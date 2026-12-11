@@ -1,5 +1,6 @@
 local dir = debug.getinfo(1, 'S').source:sub(2):match('^(.*[\\/])')
 local geometry = dofile(dir .. 'geometry.lua')
+local skillFrame = dofile(dir .. 'skill_frame.lua')
 local Ultrawide = {}
 
 local objectTemplateFlags = 0x10 | 0x20 -- RF_ClassDefaultObject | RF_ArchetypeObject
@@ -15,11 +16,16 @@ local canvasAnchors = { Minimum = { X = 0, Y = 0 }, Maximum = { X = 1, Y = 1 } }
 local zeroOffsets = { Left = 0, Top = 0, Right = 0, Bottom = 0 }
 local origin = { X = 0, Y = 0 }
 local center = { X = 0.5, Y = 0.5 }
+local rightCenter = { X = 1, Y = 0.5 }
+local drinkAnimationEvent = '/Game/Bacchus/Art/UI/PlayerAnimation/WB_PlayerAnimation.WB_PlayerAnimation_C:ChobiSetTextureArray'
+local rightAlignedClips = { T2DArray_Player_WaitCheer = true, T2DArray_Player_Cheer = true }
 
 local layouts
 local titleLayout
 local roundControlLayouts = {}
 local fillState = {}
+local roundAnimationScales = {}
+local drinkAnimationHookInstalled = false
 
 local function valid(object)
     return object ~= nil and object:IsValid()
@@ -311,6 +317,63 @@ local function updateRoundChoices()
     end
 end
 
+local function drinkPivot(texture)
+    if valid(texture) and rightAlignedClips[name(texture)] then return rightCenter end
+    return center
+end
+
+local function fitRoundAnimation(animation, pivot)
+    local image = animation.Image
+    if not valid(image) then return end
+    local size = viewport(animation)
+    if not size then return end
+    local x, y = geometry.containScale(size.X, size.Y, geometry.defaultVideoAspect)
+    local id = image:GetFullName()
+    local previous = roundAnimationScales[id]
+    if not previous or previous.X ~= x or previous.Y ~= y or previous.pivot ~= pivot then
+        image:SetRenderTransformPivot(pivot)
+        image:SetRenderScale({ X = x, Y = y })
+        previous = { X = x, Y = y, pivot = pivot }
+    end
+    return id, previous
+end
+
+local function installDrinkAnimationHook()
+    if drinkAnimationHookInstalled or not valid(StaticFindObject(drinkAnimationEvent)) then return end
+    RegisterHook(drinkAnimationEvent, function(context, texture)
+        local animation = context:get()
+        if instance(animation) and (animation:IsInViewport() or not valid(animation.Slot)) then
+            -- The event supplies the new clip before the first frame is painted.
+            -- Use its argument because the widget may still hold the previous clip.
+            local id, layout = fitRoundAnimation(animation, drinkPivot(texture:get()))
+            if id then roundAnimationScales[id] = layout end
+        end
+    end)
+    drinkAnimationHookInstalled = true
+end
+
+local function updateRoundAnimations()
+    installDrinkAnimationHook()
+    skillFrame.prune()
+    local currentScales = {}
+    for _, className in ipairs({ 'WB_MainGame_RunSkill_C', 'WB_PlayerAnimation_C' }) do
+        for _, animation in ipairs(FindAllOf(className) or {}) do
+            -- Embedded hand widgets have their own sized slots. Only the
+            -- standalone skill and drink overlays fill the entire viewport.
+            if instance(animation) and animation:IsInViewport() then
+                local pivot = center
+                if className == 'WB_PlayerAnimation_C' then pivot = drinkPivot(animation.Texture2DArray) end
+                local size = className == 'WB_MainGame_RunSkill_C' and viewport(animation)
+                if not size or not skillFrame.fit(animation, size) then
+                    local id, layout = fitRoundAnimation(animation, pivot)
+                    if id then currentScales[id] = layout end
+                end
+            end
+        end
+    end
+    roundAnimationScales = currentScales
+end
+
 local function updateFullscreenMovies()
     for _, movie in ipairs(FindAllOf('BCS_FullscreenMovieWidget') or {}) do
         if instance(movie) then
@@ -333,6 +396,7 @@ function Ultrawide.update()
     updateCommonFrames()
     updateRoundFrameControls()
     updateRoundChoices()
+    updateRoundAnimations()
     updateFullscreenMovies()
 end
 
