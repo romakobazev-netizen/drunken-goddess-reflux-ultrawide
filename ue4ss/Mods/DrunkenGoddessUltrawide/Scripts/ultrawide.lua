@@ -6,7 +6,9 @@ local objectTemplateFlags = 0x10 | 0x20 -- RF_ClassDefaultObject | RF_ArchetypeO
 local fillAlignment = 0
 local scaleToFill = 5 -- EStretch.ScaleToFill
 local clipToBoundsAlways = 3 -- EWidgetClipping.ClipToBoundsAlways
-local hidden = 2 -- ESlateVisibility.Hidden also preserves a widget's layout.
+local collapsed, hidden = 1, 2 -- ESlateVisibility
+local frameEdgeMargin = 0.078
+local frameOpeningLeft = 0.0725
 local maintainVerticalFov = 1
 
 local canvasAnchors = { Minimum = { X = 0, Y = 0 }, Maximum = { X = 1, Y = 1 } }
@@ -16,6 +18,7 @@ local center = { X = 0.5, Y = 0.5 }
 
 local layouts
 local titleLayout
+local roundControlLayouts = {}
 local fillState = {}
 
 local function valid(object)
@@ -153,7 +156,7 @@ local titleEdgeWidgets = {
 
 local function keepTitleControlsInsideFrame(widgets, size, dpi)
     if not dpi or dpi <= 0 then return end
-    local inset = math.max(0, size.X - size.Y * geometry.defaultVideoAspect) * 0.078 / dpi
+    local inset = math.max(0, size.X - size.Y * geometry.defaultVideoAspect) * frameEdgeMargin / dpi
     if titleLayout.inset == inset then return end
     titleLayout.inset = inset
     for widgetName, side in pairs(titleEdgeWidgets) do
@@ -195,21 +198,90 @@ local function updateTitle()
     end
 end
 
+local function fillFrameSlot(widget)
+    local slot = widget.Slot
+    if not valid(slot) then return end
+    local kind = name(slot:GetClass())
+    if kind == 'CanvasPanelSlot' then
+        local anchors = slot:GetAnchors()
+        local offsets = slot:GetOffsets()
+        if anchors.Minimum.X ~= 0 or anchors.Minimum.Y ~= 0
+            or anchors.Maximum.X ~= 1 or anchors.Maximum.Y ~= 1
+            or offsets.Left ~= 0 or offsets.Top ~= 0 or offsets.Right ~= 0 or offsets.Bottom ~= 0
+            or slot:GetAutoSize() then
+            fillSlot(widget)
+        end
+    elseif kind == 'OverlaySlot' or kind == 'ScaleBoxSlot' or kind == 'SizeBoxSlot' then
+        if slot.HorizontalAlignment ~= fillAlignment or slot.VerticalAlignment ~= fillAlignment then
+            fillSlot(widget)
+        end
+    end
+end
+
 local function updateCommonFrames()
     for _, frame in ipairs(FindAllOf('WB_Common_Frame_C') or {}) do
         if instance(frame) then
             local image = children(frame).Frame
             if valid(image) then
-                local slot = image.Slot
-                if valid(slot) and (slot.HorizontalAlignment ~= fillAlignment
-                                    or slot.VerticalAlignment ~= fillAlignment) then
-                    -- The game reuses this decoration on the title screen and in rounds.
-                    -- Stretch the image inside its overlay while preserving the heading.
-                    fillSlot(image)
+                -- The pause menu can constrain the whole decoration in an
+                -- overlay slot. Other screens constrain only the brush inside it.
+                fillFrameSlot(frame)
+                fillFrameSlot(image)
+            end
+        end
+    end
+end
+
+local function roundFrameSize(screen, frame)
+    if not valid(frame) or not screen:IsInViewport() or not screen:IsVisible() then return end
+    local visibility = frame:GetVisibility()
+    if visibility == collapsed or visibility == hidden or frame:GetRenderOpacity() <= 0 then return end
+    local size = viewport(screen)
+    local dpi = size and layouts:GetViewportScale(screen)
+    if dpi and dpi > 0 then return size, dpi end
+end
+
+local function moveRoundFrameControl(widget, shift, previous)
+    if not valid(widget) then return end
+    local slot = widget.Slot
+    if not valid(slot) or name(slot:GetClass()) ~= 'CanvasPanelSlot' then return end
+    local position = slot:GetPosition()
+    local originalX = position.X
+    if previous and math.abs(position.X - previous.appliedX) < 0.01 then
+        originalX = previous.originalX
+    end
+    local x = originalX + shift
+    if math.abs(position.X - x) >= 0.01 then
+        slot:SetPosition({ X = x, Y = position.Y })
+    end
+    if shift ~= 0 then return { originalX = originalX, appliedX = x } end
+end
+
+local function updateRoundFrameControls()
+    local currentLayouts = {}
+    for _, className in ipairs({ 'WB_MainGame_BeforeStart_V2_C', 'WB_MainGame_BeforeStart_C' }) do
+        for _, screen in ipairs(FindAllOf(className) or {}) do
+            if instance(screen) then
+                local id = screen:GetFullName()
+                local previous = roundControlLayouts[id]
+                if screen:IsInViewport() or previous then
+                    local widgets = children(screen)
+                    local size, dpi = roundFrameSize(screen, widgets.WB_Common_Frame)
+                    local statusShift, menuShift = 0, 0
+                    if size then
+                        statusShift = -size.X * frameEdgeMargin / dpi
+                        -- Follow the left edge of the artwork's opening, keeping
+                        -- the original 16:9 gap around the whole menu button.
+                        menuShift = (size.X - size.Y * geometry.defaultVideoAspect) * frameOpeningLeft / dpi
+                    end
+                    local status = moveRoundFrameControl(widgets.StatusCheckButton, statusShift, previous and previous.status)
+                    local menu = moveRoundFrameControl(widgets.GameMenuOpenButton, menuShift, previous and previous.menu)
+                    if status or menu then currentLayouts[id] = { status = status, menu = menu } end
                 end
             end
         end
     end
+    roundControlLayouts = currentLayouts
 end
 
 local function pinToEdge(widget, edge)
@@ -259,6 +331,7 @@ function Ultrawide.update()
     updateBoot()
     updateTitle()
     updateCommonFrames()
+    updateRoundFrameControls()
     updateRoundChoices()
     updateFullscreenMovies()
 end
