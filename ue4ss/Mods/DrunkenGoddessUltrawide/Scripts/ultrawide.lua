@@ -1,0 +1,250 @@
+local dir = debug.getinfo(1, 'S').source:sub(2):match('^(.*[\\/])')
+local geometry = dofile(dir .. 'geometry.lua')
+local Ultrawide = {}
+
+local objectTemplateFlags = 0x10 | 0x20 -- RF_ClassDefaultObject | RF_ArchetypeObject
+local fillAlignment = 0
+local scaleToFill = 5 -- EStretch.ScaleToFill
+local clipToBoundsAlways = 3 -- EWidgetClipping.ClipToBoundsAlways
+local hidden = 2 -- ESlateVisibility.Hidden also preserves a widget's layout.
+local maintainVerticalFov = 1
+
+local canvasAnchors = { Minimum = { X = 0, Y = 0 }, Maximum = { X = 1, Y = 1 } }
+local zeroOffsets = { Left = 0, Top = 0, Right = 0, Bottom = 0 }
+local origin = { X = 0, Y = 0 }
+local center = { X = 0.5, Y = 0.5 }
+
+local layouts
+local titleLayout
+local fillState = {}
+
+local function valid(object)
+    return object ~= nil and object:IsValid()
+end
+
+local function instance(object)
+    return valid(object) and not object:HasAnyFlags(objectTemplateFlags)
+end
+
+local function name(object)
+    return object:GetFName():ToString()
+end
+
+local function root(widget)
+    local tree = widget.WidgetTree
+    if valid(tree) and valid(tree.RootWidget) then return tree.RootWidget end
+end
+
+local function children(widget)
+    local result = {}
+    local panel = root(widget)
+    if not valid(panel) then return result end
+    for index = 0, panel:GetChildrenCount() - 1 do
+        local child = panel:GetChildAt(index)
+        if valid(child) then result[name(child)] = child end
+    end
+    return result
+end
+
+local function viewport(widget)
+    if not valid(layouts) then
+        layouts = StaticFindObject('/Script/UMG.Default__WidgetLayoutLibrary')
+    end
+    if not valid(layouts) then return end
+    local size = layouts:GetViewportSize(widget)
+    if size.X > 0 and size.Y > 0 then return size end
+end
+
+local function fillSlot(image)
+    local slot = image.Slot
+    if not valid(slot) then return end
+    local slotClass = name(slot:GetClass())
+    if slotClass == 'CanvasPanelSlot' then
+        slot:SetAutoSize(false)
+        slot:SetAnchors(canvasAnchors)
+        slot:SetAlignment(origin)
+        slot:SetOffsets(zeroOffsets)
+    elseif slotClass == 'OverlaySlot' or slotClass == 'ScaleBoxSlot' or slotClass == 'SizeBoxSlot' then
+        slot:SetHorizontalAlignment(fillAlignment)
+        slot:SetVerticalAlignment(fillAlignment)
+    end
+end
+
+local function sourceAspect(player)
+    if valid(player) then
+        local aspect = player:GetVideoTrackAspectRatio(-1, -1)
+        if aspect and aspect > 0 then return aspect end
+    end
+    return geometry.defaultVideoAspect
+end
+
+local function cover(key, image, player, size)
+    if not size or not valid(image) then return end
+    local x, y = geometry.coverScale(size.X, size.Y, sourceAspect(player))
+    if not x then return end
+    local last = fillState[key]
+    local id = image:GetFullName()
+    if last and last.id == id and last.x == x and last.y == y then return end
+    fillSlot(image)
+    image:SetRenderTransformPivot(center)
+    image:SetRenderScale({ X = x, Y = y })
+    fillState[key] = { id = id, x = x, y = y }
+end
+
+local function updateCameras()
+    for _, camera in ipairs(FindAllOf('BCS_GameplayCamerasPlayerCameraManager') or {}) do
+        if instance(camera) then
+            if camera.bEnableLetterbox then camera.bEnableLetterbox = false end
+            if camera.bDefaultConstrainAspectRatio then camera.bDefaultConstrainAspectRatio = false end
+        end
+    end
+    for _, node in ipairs(FindAllOf('FilmbackCameraNode') or {}) do
+        if instance(node) then
+            -- The round camera evaluates its filmback after the game camera manager.
+            local constrain = node.ConstrainAspectRatio
+            if constrain.Value == true then constrain.Value = false end
+        end
+    end
+    for _, component in ipairs(FindAllOf('CameraComponent') or {}) do
+        if instance(component) and component.bConstrainAspectRatio then
+            component.bConstrainAspectRatio = false
+            if component.bOverrideAspectRatioAxisConstraint then
+                component.AspectRatioAxisConstraint = maintainVerticalFov
+            end
+        end
+    end
+end
+
+local function updateDialogueMattes()
+    for _, matte in ipairs(FindAllOf('WB_LetterBox_C') or {}) do
+        if instance(matte) then
+            local canvas = root(matte)
+            if valid(canvas) and canvas:GetVisibility() ~= hidden then
+                -- This canvas contains only Belt_Up and Belt_Down. Keep the
+                -- parent alive so its scripted transitions can still finish.
+                canvas:SetVisibility(hidden)
+            end
+        end
+    end
+end
+
+local function updateBoot()
+    for _, screen in ipairs(FindAllOf('WB_Boot_C') or {}) do
+        if instance(screen) and screen:IsInViewport() then
+            cover('opening', screen.AA_logo, screen.MediaPlayer, viewport(screen))
+            if valid(screen.Black) then
+                local id = screen.Black:GetFullName()
+                if fillState.bootFade ~= id then
+                    fillSlot(screen.Black)
+                    fillState.bootFade = id
+                end
+            end
+        end
+    end
+end
+
+local titleEdgeWidgets = {
+    VerticalBox_1 = 1,
+    Box_StreamGuide = 1,
+    Version = 1,
+    Button_DeleteSaveGame = -1,
+    ['©Alliance Arts Inc.'] = -1,
+}
+
+local function keepTitleControlsInsideFrame(widgets, size, dpi)
+    if not dpi or dpi <= 0 then return end
+    local inset = math.max(0, size.X - size.Y * geometry.defaultVideoAspect) * 0.078 / dpi
+    if titleLayout.inset == inset then return end
+    titleLayout.inset = inset
+    for widgetName, side in pairs(titleEdgeWidgets) do
+        local widget = widgets[widgetName]
+        if valid(widget) then
+            local slot = widget.Slot
+            local position = slot:GetPosition()
+            local original = titleLayout.original[widgetName]
+            if original == nil then
+                original = position.X
+                titleLayout.original[widgetName] = original
+            end
+            slot:SetPosition({ X = original + side * inset, Y = position.Y })
+        end
+    end
+end
+
+local function updateTitle()
+    for _, title in ipairs(FindAllOf('WB_Title_C') or {}) do
+        if instance(title) and title:IsInViewport() then
+            local size = viewport(title)
+            if size then
+                local widgets = children(title)
+                local id = title:GetFullName()
+                if not titleLayout or titleLayout.id ~= id then
+                    titleLayout = { id = id, original = {} }
+                    local framed = widgets.WB_Common_Frame
+                    local movie = widgets.Movie
+                    if valid(framed) and valid(movie) then
+                        local image = children(framed).Frame
+                        if valid(image) then fillSlot(image) end
+                        -- Keep the decorative frame over the movie and below interactive UI.
+                        movie.Slot:SetZOrder(-2)
+                        framed.Slot:SetZOrder(-1)
+                    end
+                end
+                cover('title', widgets.Movie, title.MediaPlayer, size)
+                keepTitleControlsInsideFrame(widgets, size, layouts:GetViewportScale(title))
+            end
+        end
+    end
+end
+
+local function pinToEdge(widget, edge)
+    if not valid(widget) then return end
+    local slot = widget.Slot
+    local anchors = slot:GetAnchors()
+    if anchors.Minimum.X == anchors.Maximum.X then return end
+    local offsets, alignment = slot:GetOffsets(), slot:GetAlignment()
+    local designWidth = 1920
+    local width = designWidth - offsets.Left - offsets.Right
+    slot:SetAnchors({ Minimum = { X = edge, Y = anchors.Minimum.Y },
+                      Maximum = { X = edge, Y = anchors.Maximum.Y } })
+    slot:SetOffsets({ Left = offsets.Left - edge * designWidth + width * alignment.X,
+                      Top = offsets.Top, Right = width, Bottom = offsets.Bottom })
+end
+
+local function updateRoundChoices()
+    for _, choice in ipairs(FindAllOf('WB_Choise_C') or {}) do
+        if instance(choice) and choice:IsInViewport() then
+            local widgets = children(choice)
+            -- The original stretched anchors widen the right button until it
+            -- covers the central bonus, and stretch the hands horizontally.
+            pinToEdge(widgets.Root_Hand_Right, 1)
+            pinToEdge(widgets.Hand_R, 1)
+            pinToEdge(widgets.Hand_L, 0)
+        end
+    end
+end
+
+local function updateFullscreenMovies()
+    for _, movie in ipairs(FindAllOf('BCS_FullscreenMovieWidget') or {}) do
+        if instance(movie) then
+            local scale = children(movie).MovieScale
+            if valid(scale) and scale.Stretch ~= scaleToFill then
+                -- Leave the native MovieFrame's source dimensions in place.
+                -- ScaleBox applies the same scale on both axes to that frame.
+                scale:SetStretch(scaleToFill)
+                root(movie):SetClipping(clipToBoundsAlways)
+            end
+        end
+    end
+end
+
+function Ultrawide.update()
+    updateCameras()
+    updateDialogueMattes()
+    updateBoot()
+    updateTitle()
+    updateRoundChoices()
+    updateFullscreenMovies()
+end
+
+return Ultrawide
