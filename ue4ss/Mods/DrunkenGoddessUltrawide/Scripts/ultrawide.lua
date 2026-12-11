@@ -183,8 +183,6 @@ local function updateTitle()
                     local framed = widgets.WB_Common_Frame
                     local movie = widgets.Movie
                     if valid(framed) and valid(movie) then
-                        local image = children(framed).Frame
-                        if valid(image) then fillSlot(image) end
                         -- Keep the decorative frame over the movie and below interactive UI.
                         movie.Slot:SetZOrder(-2)
                         framed.Slot:SetZOrder(-1)
@@ -192,6 +190,23 @@ local function updateTitle()
                 end
                 cover('title', widgets.Movie, title.MediaPlayer, size)
                 keepTitleControlsInsideFrame(widgets, size, layouts:GetViewportScale(title))
+            end
+        end
+    end
+end
+
+local function updateCommonFrames()
+    for _, frame in ipairs(FindAllOf('WB_Common_Frame_C') or {}) do
+        if instance(frame) then
+            local image = children(frame).Frame
+            if valid(image) then
+                local slot = image.Slot
+                if valid(slot) and (slot.HorizontalAlignment ~= fillAlignment
+                                    or slot.VerticalAlignment ~= fillAlignment) then
+                    -- The game reuses this decoration on the title screen and in rounds.
+                    -- Stretch the image inside its overlay while preserving the heading.
+                    fillSlot(image)
+                end
             end
         end
     end
@@ -243,6 +258,7 @@ function Ultrawide.update()
     updateDialogueMattes()
     updateBoot()
     updateTitle()
+    updateCommonFrames()
     updateRoundChoices()
     updateFullscreenMovies()
 end
