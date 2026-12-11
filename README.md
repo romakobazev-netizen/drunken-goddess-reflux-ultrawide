@@ -2,9 +2,9 @@
 
 A UE4SS mod for the Steam release of **Drunken Goddess Reflux** (PUKEY GODDESS SHOT TRICK, App ID 4150720). It opens up the camera during exploration and rounds, fits the decorative frame to the window in the title menu and during rounds, and keeps the round choices clear of the center panel. The opening, title video and fullscreen event videos fill the viewport with centered cropping and keep their original proportions.
 
-## Mod 1.0.2
+## Mod 1.0.5
 
-The decorative frame and its containing slot now fill the full-screen layout in the title menu, round overlays, and pause menu. When the round frame is visible, the Check Status button stays inside it and the menu button with the Esc prompt keeps its original 16:9 gap from the frame's inner edge. Restart the game after replacing the mod files so UE4SS loads the new script.
+The frame baked into player skill videos, including the lighter and soul animations, now reaches the viewport edges. The center of these clips keeps its original scale, with the extra space absorbed near the sides. The hand reaches the right edge while holding up the glass and toasting. The sip uses its original center position. Check Status stays inside the round frame, and the menu button with the Esc prompt keeps its original gap from the frame's inner edge. Restart the game after replacing the mod files so UE4SS loads the new script.
 
 ## Install
 
@@ -28,4 +28,4 @@ Tested with Steam build 27263398 (game 1.0.1) with UE4SS 4.0.0 and Proton 11 at 
 
 Мод убирает ограничение камеры при ходьбе и в раундах, подгоняет рамку главного меню и игровых экранов и заполняет экран видеозаставками без растягивания. Видео кадрируется по центру. На очень широких или узких экранах часть ролика и встроенных в него надписей может оказаться за краями.
 
-В версии 1.0.2 рамка раунда доходит до краёв экрана. Пока она видна, кнопка «Проверить состояние» целиком помещается внутри, а кнопка меню с Esc сохраняет исходный отступ от внутреннего края рамки. После обновления мода перезапустите игру.
+В версии 1.0.5 рамка внутри видео трюков, включая зажигалку и анимацию с душой, доходит до краёв экрана. Центр этих роликов сохраняет исходный масштаб, а участки у краёв подстраиваются под формат экрана. Рука с рюмкой примыкает к правому краю при тосте, а сам глоток остаётся по центру. Кнопка «Проверить состояние» целиком помещается в рамку, а кнопка меню с Esc сохраняет исходный отступ. После обновления мода перезапустите игру.
